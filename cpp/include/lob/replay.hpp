@@ -134,10 +134,15 @@ public:
     // Event i owns the levels [offsets[i], offsets[i + 1]). The output arrays (all optional, length n)
     // receive the status of each event and the top of book after it (0 when not synced or side empty).
     // ns, if given, receives the time spent in each event (steady_clock; the top-of-book output excluded).
+    // depth > 0: the four top_* arrays (all four required, n * depth values each) receive the depth best
+    // levels of each side after each event: row i = event i, best level first. 0 for a level that the
+    // side does not have, and for every level while the book is not synced (the rule of the top of book).
     void process(std::size_t n, const std::int64_t* rx, const std::int64_t* session, const std::int64_t* first_id,
                  const std::int64_t* last_id, const std::int64_t* offsets, const std::int8_t* side,
                  const Price* price, const Qty* qty, std::int8_t* status, Price* bid_px, Qty* bid_qty,
-                 Price* ask_px, Qty* ask_qty, std::int64_t* ns = nullptr) {
+                 Price* ask_px, Qty* ask_qty, std::int64_t* ns = nullptr, std::size_t depth = 0,
+                 Price* top_bid_px = nullptr, Qty* top_bid_qty = nullptr, Price* top_ask_px = nullptr,
+                 Qty* top_ask_qty = nullptr) {
         using clock = std::chrono::steady_clock;
         started_ = true;
         for (std::size_t i = 0; i < n; ++i) {
@@ -160,6 +165,11 @@ public:
                 ask_px[i] = ba ? ba->price : 0;
                 ask_qty[i] = ba ? ba->qty : 0;
             }
+            if (depth > 0) {
+                const std::size_t row = i * depth;
+                write_levels(book_.bids, depth, top_bid_px + row, top_bid_qty + row);
+                write_levels(book_.asks, depth, top_ask_px + row, top_ask_qty + row);
+            }
         }
     }
 
@@ -177,6 +187,23 @@ private:
         std::int64_t rx_ns, session, last_update_id;
         std::vector<Level> bids, asks;  // best first
     };
+
+    // The depth best levels of one side, best first, into px[0 .. depth) and qty[0 .. depth); zeros after
+    // the last level of the side. A book that is not synced counts as empty, as for the top of book.
+    template <class SideT>
+    void write_levels(const SideT& s, std::size_t depth, Price* px, Qty* qty) const {
+        std::size_t j = 0;
+        if (synced_)
+            s.for_each_best_first([&](const Level& l) {
+                px[j] = l.price;
+                qty[j] = l.qty;
+                return ++j < depth;  // stop after the depth-th level
+            });
+        for (; j < depth; ++j) {
+            px[j] = 0;
+            qty[j] = 0;
+        }
+    }
 
     EventStatus on_event(std::int64_t rx, std::int64_t sid, std::int64_t U, std::int64_t u, const std::int8_t* side,
                          const Price* price, const Qty* qty, std::size_t n_levels) {

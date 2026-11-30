@@ -1,0 +1,15 @@
+﻿hours 2026-11-24T23 .. 2026-11-25T22 (24 files), top 1000 levels per side, 10 best levels per side after every event
+
+[OK] session results, python == cpp vector
+[OK] session results, python == cpp map
+[OK] session results, python == cpp ladder16
+[OK] session results, python == cpp ladder18
+[OK] status, top of book and 10 best levels per side after each of 853,159 events, cpp vector == cpp map
+[OK] status, top of book and 10 best levels per side after each of 853,159 events, cpp vector == cpp ladder16
+[OK] status, top of book and 10 best levels per side after each of 853,159 events, cpp vector == cpp ladder18
+[OK] top of book python == cpp at 8,531 sampled applied events
+[OK] 10 best levels per side python == cpp at 8,532 sampled events (8,531 of them with a book)
+
+compared: 7 sessions, 853,159 events, 139 snapshot checks, 278,000 levels, 344 mismatched (0 unexplained)
+time incl. Parquet reading: python 18.2 s, cpp vector 16.4 s, cpp map 7.6 s, cpp ladder16 4.2 s, cpp ladder18 3.9 s
+ALL ENGINES AGREE

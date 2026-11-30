@@ -52,6 +52,7 @@ class DepthEvent(NamedTuple):
     bid_qty: list
     ask_px: list
     ask_qty: list
+    event_ms: int = 0   # E, the exchange's event time (ms); not used by the state machine
 
 
 class Snapshot(NamedTuple):
@@ -109,7 +110,7 @@ def iter_depth_events(base, stems):
 
     for stem in stems:
         ev = pq.read_table(base / "depth_events" / f"{stem}.parquet",
-                           columns=["rx_ns", "session", "first_id", "last_id", "n_bids", "n_asks"])
+                           columns=["rx_ns", "session", "first_id", "last_id", "n_bids", "n_asks", "event_ms"])
         ev = {c: ev.column(c).to_pylist() for c in ev.column_names}
         up_path = base / "depth_updates" / f"{stem}.parquet"
         if up_path.exists():
@@ -121,12 +122,12 @@ def iter_depth_events(base, stems):
         else:                                             # etl.py writes no file for an empty table
             up_last = up_side = price = qty = []
         off = 0
-        for rx, sid, U, u, nb, na in zip(ev["rx_ns"], ev["session"], ev["first_id"], ev["last_id"],
-                                         ev["n_bids"], ev["n_asks"]):
+        for rx, sid, U, u, nb, na, E in zip(ev["rx_ns"], ev["session"], ev["first_id"], ev["last_id"],
+                                            ev["n_bids"], ev["n_asks"], ev["event_ms"]):
             mid, end = off + nb, off + nb + na
             if nb + na and (up_last[off] != u or (nb and up_side[off] != BID) or (na and up_side[mid] != ASK)):
                 raise ValueError(f"{stem}: depth_updates not aligned with depth_events at row {off}")
-            yield DepthEvent(rx, sid, U, u, price[off:mid], qty[off:mid], price[mid:end], qty[mid:end])
+            yield DepthEvent(rx, sid, U, u, price[off:mid], qty[off:mid], price[mid:end], qty[mid:end], E)
             off = end
         if off != len(price):
             raise ValueError(f"{stem}: {len(price) - off} depth_updates rows left over")
@@ -245,9 +246,11 @@ class SessionReplay:
         return len(self.snaps) - self.next_snap          # L >= last u of the session: nothing to compare
 
 
-def replay(events, snaps_by_session, top_n=100, on_update=None):
+def replay(events, snaps_by_session, top_n=100, on_update=None, on_event=None):
     """Run the state machine over an event iterable. Returns [SessionReplay] in session order.
-    on_update(event, book), if given, is called after each applied event (hook for later research)."""
+    on_update(event, book), if given, is called after each applied event (hook for later research).
+    on_event(event, book), if given, is called after every event, with book None while the session has
+    no synced book (the per-event view of the C++ outputs: status and levels after every event)."""
     done = {}
     cur = None
     for e in events:
@@ -261,6 +264,8 @@ def replay(events, snaps_by_session, top_n=100, on_update=None):
         cur.on_event(e)
         if on_update is not None and cur.applied != before:
             on_update(e, cur.book)
+        if on_event is not None:
+            on_event(e, cur.book)
     if cur is not None:
         cur.finish()
     return list(done.values())
@@ -308,9 +313,23 @@ def cpp_replayer(book, top_n=100, profile=False):
     return getattr(lobcpp, CPP_REPLAYERS[book])(top_n, profile)
 
 
-def run_cpp(base, stems, top_n=100, book="vector", on_events=None):
+def top_levels(book, depth, price_scale, qty_scale):
+    """The depth best levels per side of a Python book, in the layout of the C++ output of
+    process(..., depth=depth): (bid prices, bid quantities, ask prices, ask quantities), each a list of
+    depth integers (ticks, lots), best level first, padded with 0. book None (not synced): zeros only."""
+    out = []
+    for side in (BID, ASK):
+        levels = book.top(side, depth) if book is not None else []
+        pad = [0] * (depth - len(levels))
+        out.append([round(p * price_scale) for p, _ in levels] + pad)
+        out.append([round(q * qty_scale) for _, q in levels] + pad)
+    return tuple(out)
+
+
+def run_cpp(base, stems, top_n=100, book="vector", on_events=None, depth=0):
     """Replay with the C++ engine, one hour at a time. on_events(stem, arrays, outputs), if given, receives
-    the input arrays and the per-event outputs (status, top of book) of each hour."""
+    the input arrays and the per-event outputs (status, top of book, and with depth > 0 the depth best
+    levels of each side) of each hour."""
     import bookdata
 
     r = cpp_replayer(book, top_n)
@@ -319,7 +338,7 @@ def run_cpp(base, stems, top_n=100, book="vector", on_events=None):
     for stem in stems:
         ev = bookdata.load_events(base, stem)
         out = r.process(ev["rx"], ev["session"], ev["first_id"], ev["last_id"], ev["offsets"],
-                        ev["side"], ev["price"], ev["qty"])
+                        ev["side"], ev["price"], ev["qty"], depth=depth)
         if on_events is not None:
             on_events(stem, ev, out)
     r.finish()

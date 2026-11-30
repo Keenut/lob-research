@@ -1,4 +1,5 @@
-// test_book.cpp: C++ unit tests for book.hpp, without an external test framework.
+// test_book.cpp: C++ unit tests for book.hpp, without an external test framework, and for the level
+// output of replay.hpp (the replay state machine itself is tested from Python, against replay.py).
 //
 // Every test runs on every container (VecBook, MapBook, and the price ladder with its real window of
 // 2^18 slots and with tiny windows of 4 or 8 slots, where the window moves at almost every update).
@@ -19,6 +20,7 @@
 #include <vector>
 
 #include "lob/book.hpp"
+#include "lob/replay.hpp"
 
 using lob::kAsk;
 using lob::kBid;
@@ -251,7 +253,48 @@ static void test_ladder_edge_cases() {
     CHECK(b.bids.size() == 0 && !b.asks.best() && b.bids.valid() && b.asks.valid());
 }
 
+// replay.hpp, process(..., depth): every one of the n * depth output values must be written (zeros after
+// the last level of a side and while the book is not synced), whatever the buffers held before: they
+// start filled with -7 here. From Python the arrays arrive uninitialized, so a missing zero could pass
+// a test there by luck. Snapshot L = 99: bids 99 (1), 98 (1), ask 101 (1). Events: (90, 95) comes
+// before the snapshot (not synced); (100, 105) syncs and adds bid 97 (2); (106, 110) removes bid 99 and
+// adds ask 102 (5).
+template <class Book>
+static void test_replay_levels() {
+    lob::Replayer<Book> r(10);
+    const std::int64_t s_rx[] = {1}, s_session[] = {1}, s_last[] = {99}, s_off[] = {0, 3};
+    const std::int8_t s_side[] = {0, 0, 1};
+    const Price s_price[] = {99, 98, 101};
+    const Qty s_qty[] = {1, 1, 1};
+    r.set_snapshots(1, s_rx, s_session, s_last, s_off, s_side, s_price, s_qty);
+
+    constexpr std::size_t n = 3, depth = 3;
+    const std::int64_t rx[n] = {2, 3, 4}, session[n] = {1, 1, 1}, first[n] = {90, 100, 106}, last[n] = {95, 105, 110};
+    const std::int64_t off[n + 1] = {0, 0, 1, 3};
+    const std::int8_t side[] = {0, 0, 1};
+    const Price price[] = {97, 99, 102};
+    const Qty qty[] = {2, 0, 5};
+    std::int8_t status[n];
+    Price bid_px[n], ask_px[n];
+    Qty bid_qty[n], ask_qty[n];
+    std::vector<Price> tbp(n * depth, -7), tap(n * depth, -7);
+    std::vector<Qty> tbq(n * depth, -7), taq(n * depth, -7);
+    r.process(n, rx, session, first, last, off, side, price, qty, status, bid_px, bid_qty, ask_px, ask_qty, nullptr,
+              depth, tbp.data(), tbq.data(), tap.data(), taq.data());
+    r.finish();
+    CHECK(status[0] == lob::kUnsynced && status[1] == lob::kApplied && status[2] == lob::kApplied);
+    CHECK((tbp == std::vector<Price>{0, 0, 0, 99, 98, 97, 98, 97, 0}));   // row i = event i, best first
+    CHECK((tbq == std::vector<Qty>{0, 0, 0, 1, 1, 2, 1, 2, 0}));
+    CHECK((tap == std::vector<Price>{0, 0, 0, 101, 0, 0, 101, 102, 0}));
+    CHECK((taq == std::vector<Qty>{0, 0, 0, 1, 0, 0, 1, 5, 0}));
+    CHECK(bid_px[2] == 98 && bid_qty[2] == 1 && ask_px[2] == 101 && ask_qty[2] == 1);   // column 0 = top of book
+}
+
 int main() {
+    test_replay_levels<lob::VecBook>();
+    test_replay_levels<lob::MapBook>();
+    test_replay_levels<lob::LadderBook>();
+    test_replay_levels<lob::LadderBookOf<2>>();
     test_basic<lob::VecBook>();
     test_basic<lob::MapBook>();
     test_basic<lob::LadderBook>();

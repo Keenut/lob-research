@@ -7,15 +7,19 @@ Usage (PowerShell, from the repo root, after building cpp/):
     python crosscheck.py --top 1000 --every 50    # deeper checks, more top-of-book samples
     python crosscheck.py --max-files 2            # quick run
     python crosscheck.py --from 2026-11-26T00 --to 2026-11-26T23   # a window of UTC hours (both included)
+    python crosscheck.py --depth 10               # also the 10 best levels of each side after every event
 
 What is compared:
   1. every session result (event counts, gaps, syncs, every snapshot check with its full mismatch
      lists): python == cpp (vector book) == cpp (std::map book) == cpp (price ladder, 2^16 ticks)
      == cpp (price ladder, 2^18 ticks);
-  2. the status and the top of book (best bid / ask with quantities) after EVERY event:
-     cpp vector == each of the other C++ engines;
+  2. the status and the top of book (best bid / ask with quantities) after EVERY event, and with
+     --depth K the K best levels of each side after every event: cpp vector == each of the other C++
+     engines;
   3. the same top of book in the Python reference at every --every-th applied event (in Python the
-     best price is a max() over every level of a dict, too slow to do after each event).
+     best price is a max() over every level of a dict, too slow to do after each event);
+  4. with --depth K: the K best levels of each side in the Python reference at every --every-th event,
+     whatever its status (zeros while the book is not synced, as in the C++ output).
 Exit code 0 when everything agrees, 1 otherwise.
 """
 import argparse
@@ -25,7 +29,10 @@ from pathlib import Path
 
 import numpy as np
 
+import bookdata
 import replay
+
+LEVELS = ("top_bid_px", "top_bid_qty", "top_ask_px", "top_ask_qty")   # the order of replay.top_levels()
 
 # Keys of replay.CPP_REPLAYERS. Both ladder windows are named explicitly, so that both are checked
 # whichever one is the default (lobcpp.LadderReplayer, see ladder_log2_slots).
@@ -56,18 +63,25 @@ def main():
     ap.add_argument("--parquet", type=Path, default=Path("data/parquet"))
     ap.add_argument("--top", type=int, default=100, help="levels per side compared with each snapshot")
     ap.add_argument("--every", type=int, default=100, help="sample the Python top of book every N events")
+    ap.add_argument("--depth", type=int, default=0,
+                    help="also compare the K best levels of each side after every event (default 0: off)")
     replay.add_window_args(ap)
     a = ap.parse_args()
+    if a.depth < 0:
+        sys.exit("--depth must be 0 or more")
     base = a.parquet / a.symbol
     stems = replay.hour_stems(base, a.max_files, a.first, a.last)
     if not stems:
         sys.exit(f"no Parquet files for these hours in {base}")
-    print(f"hours {stems[0]} .. {stems[-1]} ({len(stems)} files), top {a.top} levels per side\n")
+    print(f"hours {stems[0]} .. {stems[-1]} ({len(stems)} files), top {a.top} levels per side"
+          + (f", {a.depth} best levels per side after every event" if a.depth else "") + "\n")
 
     # 1. Python reference, with the top of book sampled after every --every-th event (if applied)
+    #    and, with --depth, the depth best levels of each side after every --every-th event
     t0 = time.time()
     index = {"i": -1}
     samples = {}
+    level_samples = {}
 
     def numbered():
         for e in replay.iter_depth_events(base, stems):
@@ -80,7 +94,13 @@ def main():
             bb, ba = book.best_bid(), book.best_ask()
             samples[i] = (bb, book.bids.get(bb), ba, book.asks.get(ba))
 
-    py = replay.replay(numbered(), replay.load_snapshots(base, stems), a.top, on_update=sample)
+    def sample_levels(e, book):
+        i = index["i"]
+        if i % a.every == 0:
+            level_samples[i] = replay.top_levels(book, a.depth, bookdata.PRICE_SCALE, bookdata.QTY_SCALE)
+
+    py = replay.replay(numbered(), replay.load_snapshots(base, stems), a.top, on_update=sample,
+                       on_event=sample_levels if a.depth else None)
     seconds = {"python": time.time() - t0}
 
     # 2. C++ engines, keeping the per-event outputs of every hour
@@ -88,7 +108,8 @@ def main():
     for book in ENGINES:
         outs = []
         t0 = time.time()
-        sessions = replay.run_cpp(base, stems, a.top, book, on_events=lambda stem, ev, out: outs.append(out))
+        sessions = replay.run_cpp(base, stems, a.top, book, on_events=lambda stem, ev, out: outs.append(out),
+                                  depth=a.depth)
         seconds[f"cpp {book}"] = time.time() - t0
         cpp[book] = (sessions, {k: np.concatenate([o[k] for o in outs]) for k in outs[0]})
 
@@ -108,7 +129,8 @@ def main():
         other = cpp[book][1]
         same = all(np.array_equal(vec[k], other[k]) for k in vec)
         ok &= same
-        print(f"[{'OK' if same else 'DIFF'}] status and top of book after each of {len(vec['status']):,} events, "
+        what = f"status, top of book and {a.depth} best levels per side" if a.depth else "status and top of book"
+        print(f"[{'OK' if same else 'DIFF'}] {what} after each of {len(vec['status']):,} events, "
               f"cpp vector == cpp {book}")
 
     bad = []
@@ -122,6 +144,19 @@ def main():
     print(f"[{'OK' if not bad else 'DIFF'}] top of book python == cpp at {len(samples):,} sampled applied events")
     for i, expect, got in bad[:5]:
         print(f"    event {i}: python {expect} cpp {got}")
+
+    if a.depth:
+        bad = []
+        for i, expect in level_samples.items():
+            got = tuple(vec[k][i].tolist() for k in LEVELS)
+            if got != expect:
+                bad.append((i, expect, got))
+        ok &= not bad
+        with_levels = sum(1 for v in level_samples.values() if any(v[0]) or any(v[2]))
+        print(f"[{'OK' if not bad else 'DIFF'}] {a.depth} best levels per side python == cpp at "
+              f"{len(level_samples):,} sampled events ({with_levels:,} of them with a book)")
+        for i, expect, got in bad[:3]:
+            print(f"    event {i}:\n        python {expect}\n        cpp    {got}")
 
     checks = [c for s in py for c in s.checks]
     print(f"\ncompared: {len(py)} sessions, {sum(s.events for s in py):,} events, {len(checks)} snapshot checks, "

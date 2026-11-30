@@ -5,7 +5,9 @@ an ETL to Parquet, a Python reference L2 order book validated against exchange s
 book and replay engine checked against that reference, and clock-corrected latency measurement.
 
 **Status: in progress.** Data capture, the Python reference book, the C++ engine and the
-clock/latency analysis are done. The microstructure research and the trading simulator are planned.
+clock/latency analysis are done. The microstructure research has started: the C++ engine now gives
+the k best levels of each side after every event, the input of the order-book features. The trading
+simulator is planned.
 
 Unless a section names another window, the numbers below were measured on the 24 UTC hour files
 `2026-11-24T23` to `2026-11-25T22`. All of them come from the reports in [`docs/`](docs/). All times
@@ -19,7 +21,8 @@ are UTC.
 | Clock offset to the exchange, corrected latency | done |
 | Data quality per UTC day (time and book coverage, holes, gaps, snapshot checks); every report reproducible on a window of hours | done |
 | C++17 L2 book and replay engine (pybind11): sorted vector, `std::map` and a price ladder designed from a profile of the update stream; differential tests against the Python reference; benchmark | done |
-| Microstructure research (spread, depth imbalance, order flow imbalance, microprice, short-horizon prediction) | planned |
+| Features, step 1: the k best levels of each side after every event from the C++ engine, with the exchange time `E` of each event; checked against the Python reference | done |
+| Microstructure research (spread, depth imbalance, order flow imbalance, microprice, short-horizon prediction) | in progress |
 | Simulator (Avellaneda–Stoikov quoting, signal-based taking, fees, latency and queue models, P&L attribution) | planned |
 
 ## Architecture
@@ -82,6 +85,7 @@ cmake --build build --config Release
 .\build\Release\lob_tests.exe                        # C++ unit tests
 python replay.py --engine cpp-ladder                 # same report as replay.py, C++ engine (price ladder)
 python crosscheck.py                                 # Python and C++ engines must agree exactly
+python crosscheck.py --depth 10                      # also the 10 best levels per side after every event
 python bench.py                                      # speed (data already in memory) and update profile
 ```
 
@@ -145,13 +149,17 @@ Per session (one WebSocket connection; every session starts without a book), fol
   same interface: a sorted `std::vector`, a `std::map`, or a price ladder (below, the default).
 - `replay.hpp`: the state machine of `replay.py` (sync, gaps, stale events, snapshot checks,
   untracked / unexplained mismatches), generic over the book container, processing one hour per call
-  and giving the top of book after every event.
+  and giving the top of book after every event. With `depth=k` it also gives the k best levels of
+  each side (price and quantity) after every event, as n × k arrays: 0 where a side has fewer than k
+  levels and while the book is not synced, the same rule as for the top of book. The features of
+  the research are computed from these arrays in Python, so a new feature needs no C++ change.
 - `bindings.cpp`: the pybind11 module. Events and levels travel as NumPy arrays in CSR layout
   (event *i* owns levels `offsets[i]` to `offsets[i+1]`), so an hour goes to C++ in one call without
   copying.
 - `bookdata.py`: Parquet → integer arrays. A price that is not a whole number of ticks raises an error
   instead of being rounded. The conversion is exact both ways: `ticks / 100` is the same double as the
-  exchange's decimal string, so the two engines' results can be compared with `==`.
+  exchange's decimal string, so the two engines' results can be compared with `==`. Each event also
+  carries its exchange time `E` (ms), the clock of the research; the receive time is kept for latency.
 
 ### Price ladder (`LadderSide` in `book.hpp`)
 
@@ -215,10 +223,19 @@ covers.
   hand-computed edge cases on 8 slots.
 - pytest compares the C++ books and replay engines, an 8-slot ladder among them, with the Python
   reference after every event, on random multi-session streams and through Parquet.
+- The k best levels per event (`depth=k`) are compared with the Python book (`L2Book.top`) after every
+  event, for several k between 1 and 64, on the same scenarios and random streams (gaps, stale events,
+  unsynced periods, rows shorter than k, the 8-slot ladder walking from its array into its map) and
+  through Parquet; k = 1 must equal the top of book, and `depth=0` must return exactly the earlier
+  outputs. NumPy hands C++ uninitialized arrays, so a level left unwritten could pass a Python test by
+  luck: a C++ test (`lob_tests`) fills the output buffers with -7 first.
 - Mutation testing by hand, in a Linux build: bugs deliberately injected into the ladder (off-by-ones
   in the window bounds and in the moves, missing count updates, a wrong scan bound, ask keys not
   negated, an empty side not re-anchored) were all caught by `lob_tests`. AddressSanitizer and
-  UndefinedBehaviorSanitizer runs of `lob_tests` and of pytest were clean.
+  UndefinedBehaviorSanitizer runs of `lob_tests` and of pytest were clean. For the level output, 19
+  injected bugs (a wrong row stride, bids taken from the asks, one level too many or too few, no zero
+  padding, levels written while not synced, a wrong `E` column, a hook called before the event) were
+  all caught, and the sanitizer runs were clean again.
 - On real data: the same results as the Python reference with both windows (next section).
 
 ## Clock and latency (`clock.py`)
@@ -442,6 +459,12 @@ compared, 344 mismatches, all untracked). The status and the top of book (best b
 quantities) after each of the 853,159 events are identical across the C++ engines, and equal to the
 Python reference at the 8,531 applied events sampled for it.
 
+The 10 best levels of each side ([`crosscheck_depth10.txt`](docs/crosscheck_depth10.txt), the same
+24 hours with `--depth 10`): after each of the 853,159 events, the prices and quantities of the 10
+best bids and asks are identical across the four C++ engines, and equal to the Python reference at the
+8,532 events sampled for it (every 100th event, whatever its status: 8,531 with a book, and one while
+the book was not synced, all zeros). The results shared with `crosscheck_top1000.txt` are the same.
+
 ### Speed ([`benchmark.txt`](docs/benchmark.txt))
 
 Intel Core Ultra 5 125H laptop, Windows 11, MSVC 19.44 release build, Python 3.14; plugged in, Windows
@@ -545,14 +568,14 @@ order and output the top of book after every event. The ladder keeps that order 
 | `days.py` | data quality per UTC day: time and book coverage, holes, sequence gaps, snapshot checks |
 | `clock.py` | clock offset from the samples, drift, corrected latency with bounds |
 | `cpp/include/lob/book.hpp` | C++ L2 book: integer ticks and lots; sorted vector, `std::map` or price-ladder sides |
-| `cpp/include/lob/replay.hpp` | C++ version of the replay state machine, optional timing and depth profiling |
+| `cpp/include/lob/replay.hpp` | C++ version of the replay state machine; the top of book, or the k best levels per side, after every event; optional timing and depth profiling |
 | `cpp/src/bindings.cpp` | pybind11 module `lobcpp` |
-| `cpp/tests/test_book.cpp` | C++ unit tests: every container against a deliberately naive book; the ladder's window moves and invariants, with tiny windows |
+| `cpp/tests/test_book.cpp` | C++ unit tests: every container against a deliberately naive book; the ladder's window moves and invariants, with tiny windows; the replay engine's level output, by hand |
 | `cpp/CMakeLists.txt` | build of the tests and of the module |
 | `bookdata.py` | Parquet → integer NumPy arrays for the C++ engine |
-| `crosscheck.py` | runs the Python reference and the C++ engines (vector, map, price ladder 2^16 and 2^18) on the same data and checks that they agree |
+| `crosscheck.py` | runs the Python reference and the C++ engines (vector, map, price ladder 2^16 and 2^18) on the same data and checks that they agree; with `--depth k`, also on the k best levels per side after every event |
 | `bench.py` | speed of the engines on in-memory data; per-event times split by sync, snapshot check and window move; profile of where the updates land, in levels and in ticks |
-| `tests/` | pytest: the recorder's snapshot retry policy (fake HTTP session); book operations and comparison; sync, gap/resync, stale events, validation and mismatch classification; end-to-end raw log → ETL → Parquet → replay on a synthetic market with a known true book; clock offset recovery, path-asymmetry bias, drift, interpolation; C++ books and replay against the Python reference on scenarios, random multi-session streams and Parquet; two synthetic captures with holes, changed fields, split and shifted event boundaries, gaps, duplicates and known clock offsets; the hour windows of the reports; per-day intervals cut at midnight, and two sessions across midnight with a hole and a sequence gap |
+| `tests/` | pytest: the recorder's snapshot retry policy (fake HTTP session); book operations and comparison; sync, gap/resync, stale events, validation and mismatch classification; end-to-end raw log → ETL → Parquet → replay on a synthetic market with a known true book; clock offset recovery, path-asymmetry bias, drift, interpolation; C++ books and replay against the Python reference on scenarios, random multi-session streams and Parquet, also for the k best levels per side after every event; two synthetic captures with holes, changed fields, split and shifted event boundaries, gaps, duplicates and known clock offsets; the hour windows of the reports; per-day intervals cut at midnight, and two sessions across midnight with a hole and a sequence gap |
 | `docs/` | the reports quoted above |
 | `data/` | raw logs and Parquet (git-ignored) |
 
@@ -568,6 +591,7 @@ Reports in `docs/` and the commands that produced them:
 | `clock_report.txt` | `python clock.py --from 2026-11-24T23 --to 2026-11-25T22` |
 | `clock_report_slack40.txt` | `python clock.py --slack-ms 40 --from 2026-11-24T23 --to 2026-11-25T22` |
 | `crosscheck_top1000.txt` | `python crosscheck.py --max-files 24 --top 1000` |
+| `crosscheck_depth10.txt` | `python crosscheck.py --from 2026-11-24T23 --to 2026-11-25T22 --top 1000 --depth 10` |
 | `benchmark.txt` | `python bench.py --max-files 24` (plugged in, power mode "Best performance") |
 | `windows_time_events.txt` | `Get-WinEvent` on the System log, Kernel-General event 1 (times in the `TimeCreated` lines are local, UTC+1; message language: Turkish) |
 | `capture_comparison_2026-11-27.txt` | `python compare_captures.py --a data\raw --label-a huawei --b data\raw_msi --label-b msi` (the always-on PC's hours copied to `data\raw_msi`) |

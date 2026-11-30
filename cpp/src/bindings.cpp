@@ -9,6 +9,7 @@
 //     r = lobcpp.VecReplayer(top_n)   # or MapReplayer, LadderReplayer: the replay.py state machine
 //     r.set_snapshots(rx, session, last_id, offsets, side, price, qty)      # all snapshots, once
 //     out = r.process(rx, session, first_id, last_id, offsets, side, price, qty)  # e.g. one hour
+//     out = r.process(..., depth=10)  # also the 10 best levels of each side after every event
 //     r.finish(); r.sessions()        # per-session results as dicts
 //     (bookdata.py builds these arrays from the Parquet tables.)
 //
@@ -182,16 +183,20 @@ static py::class_<lob::Replayer<Book>> bind_replayer(py::module_& m, const char*
         .def(
             "process",
             [](R& r, const I64& rx, const I64& session, const I64& first_id, const I64& last_id, const I64& offsets,
-               const I8& side, const I64& price, const I64& qty, bool timings) {
+               const I8& side, const I64& price, const I64& qty, bool timings, std::size_t depth) {
                 const py::ssize_t n = rx.size();
                 check_len(n, {&session, &first_id, &last_id});
                 check_csr(n, offsets, side, price, qty);
                 py::array_t<std::int8_t> status(n);
                 py::array_t<std::int64_t> bid_px(n), bid_qty(n), ask_px(n), ask_qty(n), ns(timings ? n : 0);
+                // n x depth arrays (row-major, as replay.hpp writes them); 0 x 0 and not returned when depth = 0
+                const std::vector<py::ssize_t> shape{depth ? n : 0, static_cast<py::ssize_t>(depth)};
+                py::array_t<std::int64_t> top_bid_px(shape), top_bid_qty(shape), top_ask_px(shape), top_ask_qty(shape);
                 r.process(static_cast<std::size_t>(n), rx.data(), session.data(), first_id.data(), last_id.data(),
                           offsets.data(), side.data(), price.data(), qty.data(), status.mutable_data(),
                           bid_px.mutable_data(), bid_qty.mutable_data(), ask_px.mutable_data(), ask_qty.mutable_data(),
-                          timings ? ns.mutable_data() : nullptr);
+                          timings ? ns.mutable_data() : nullptr, depth, top_bid_px.mutable_data(),
+                          top_bid_qty.mutable_data(), top_ask_px.mutable_data(), top_ask_qty.mutable_data());
                 py::dict out;
                 out["status"] = status;  // 0 applied, 1 not synced, 2 stale
                 out["bid_px"] = bid_px;  // top of book after each event; 0 = none
@@ -199,11 +204,19 @@ static py::class_<lob::Replayer<Book>> bind_replayer(py::module_& m, const char*
                 out["ask_px"] = ask_px;
                 out["ask_qty"] = ask_qty;
                 if (timings) out["ns"] = ns;  // time spent in each event, nanoseconds
+                if (depth) {
+                    out["top_bid_px"] = top_bid_px;  // the depth best levels after each event, best first;
+                    out["top_bid_qty"] = top_bid_qty;  // 0 = no such level, or the book is not synced
+                    out["top_ask_px"] = top_ask_px;
+                    out["top_ask_qty"] = top_ask_qty;
+                }
                 return out;
             },
             py::arg("rx"), py::arg("session"), py::arg("first_id"), py::arg("last_id"), py::arg("offsets"),
-            py::arg("side"), py::arg("price"), py::arg("qty"), py::arg("timings") = false,
-            "Process consecutive depth events; returns per-event status and top of book.")
+            py::arg("side"), py::arg("price"), py::arg("qty"), py::arg("timings") = false, py::arg("depth") = 0,
+            "Process consecutive depth events; returns per-event status and top of book, and with depth = k the "
+            "k best levels of each side after every event (top_bid_px, top_bid_qty, top_ask_px, top_ask_qty: "
+            "n x k arrays).")
         .def("finish", &R::finish, "Close the current session (after the last event).")
         .def(
             "profile",

@@ -40,11 +40,12 @@ def _read(path, columns):
 
 
 def load_events(base, stem, price_scale=PRICE_SCALE, qty_scale=QTY_SCALE):
-    """One hour of depth events as arrays: rx, session, first_id, last_id (per event), offsets (CSR)
-    and side, price (ticks), qty (lots) per level. Checks that depth_updates lines up with depth_events."""
+    """One hour of depth events as arrays: rx, session, first_id, last_id, event_ms (E, the exchange's
+    event time in ms; the research clock) per event, offsets (CSR) and side, price (ticks), qty (lots)
+    per level. Checks that depth_updates lines up with depth_events."""
     base = Path(base)
     ev = _read(base / "depth_events" / f"{stem}.parquet",
-               ["rx_ns", "session", "first_id", "last_id", "n_bids", "n_asks"])
+               ["rx_ns", "session", "first_id", "last_id", "n_bids", "n_asks", "event_ms"])
     n_bids = ev["n_bids"].astype(np.int64)
     n_asks = ev["n_asks"].astype(np.int64)
     offsets = np.zeros(len(n_bids) + 1, dtype=np.int64)
@@ -69,6 +70,7 @@ def load_events(base, stem, price_scale=PRICE_SCALE, qty_scale=QTY_SCALE):
         "session": ev["session"].astype(np.int64),
         "first_id": ev["first_id"].astype(np.int64),
         "last_id": ev["last_id"].astype(np.int64),
+        "event_ms": ev["event_ms"].astype(np.int64),
         "offsets": offsets,
         "side": up["side"].astype(np.int8),
         "price": to_int(up["price"], price_scale, f"{stem} depth price"),
@@ -125,6 +127,7 @@ def events_from_objects(events, price_scale=PRICE_SCALE, qty_scale=QTY_SCALE):
         "session": np.array([e.session for e in events], np.int64),
         "first_id": np.array([e.first_id for e in events], np.int64),
         "last_id": np.array([e.last_id for e in events], np.int64),
+        "event_ms": np.array([e.event_ms for e in events], np.int64),
         "offsets": offsets,
         "side": np.array(side, np.int8),
         "price": to_int(price, price_scale, "price"),
