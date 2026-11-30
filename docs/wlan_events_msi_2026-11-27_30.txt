@@ -1,0 +1,8 @@
+﻿WLAN-AutoConfig events 8001 (connected), 8002 (failed to connect), 8003 (disconnected) since 2026-11-27 23:00 local time (empty: none):
+
+TimeCreated           Id
+-----------           --
+27.11.2026 23:16:49 8001
+
+
+

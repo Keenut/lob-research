@@ -25,6 +25,22 @@ are UTC.
 | Microstructure research (spread, depth imbalance, order flow imbalance, microprice, short-horizon prediction) | in progress |
 | Simulator (Avellaneda–Stoikov quoting, signal-based taking, fees, latency and queue models, P&L attribution) | planned |
 
+## Data sources
+
+Two PCs have recorded the same streams, each over its own connection, into raw hour files named alike:
+
+| Recorder | Raw hour files | Raw logs | Parquet |
+|---|---|---|---|
+| Laptop, also the development PC (`huawei` in the reports) | `2026-11-24T23` to `2026-11-28T00` (stopped at 00:01) | `data/raw/` | `data/parquet/` |
+| Always-on PC (`msi`) | from `2026-11-27T22` (started at 22:40:29), still recording | `data/raw_msi/` (copies) | `data/parquet_msi/` |
+
+The always-on PC's raw hours are the master data. They are gzipped there by `compress_raw.py`,
+uploaded with a SHA-256 manifest to a cloud folder that keeps them as an off-site backup, downloaded to
+the development PC, checked against the manifest, and converted there by the same `etl.py`
+(`python etl.py --raw data\raw_msi --out data\parquet_msi --include-latest`). The Parquet files thus
+always come from the tested code on the research machine. The hours are transferred in batches; the
+first batch is `2026-11-27T22` to `2026-11-28T23`.
+
 ## Architecture
 
 ```
@@ -67,6 +83,7 @@ pip install -r requirements.txt
 
 python recorder.py                                   # terminal 1: records and reconnects by itself
 python etl.py                                        # terminal 2: converts every finished UTC hour
+python etl.py --raw data\raw_msi --out data\parquet_msi --include-latest   # hours copied from another PC
 python check_continuity.py data\raw\BTCUSDT\*.log*   # sequence gaps, holes between sessions, errors
 python compare_captures.py --b data\raw_msi          # the same hours recorded by another PC
 python compress_raw.py                               # gzip finished raw hours (lossless, verified)
@@ -357,7 +374,7 @@ Corrected one-way latency, last session (21:46–22:59, 100 % covered by clock s
   delayed, not lost (0 sequence gaps).
 - Consequence for research: use the exchange time `E` as the event clock and `rx` only to model latency.
 
-## Data quality per day ([`days_huawei.txt`](docs/days_huawei.txt))
+## Data quality per day ([`days_huawei.txt`](docs/days_huawei.txt), [`days_msi.txt`](docs/days_msi.txt))
 
 A walk-forward evaluation by day needs complete days. `days.py` replays the laptop's whole recording
 (the hour files `2026-11-24T23` to `2026-11-27T23`) once and cuts the results at midnight UTC:
@@ -383,8 +400,46 @@ A walk-forward evaluation by day needs complete days. `days.py` replays the lapt
   the laptop's clock was stepped by +2,205 ms on 2026-11-27 at 01:40:29, and a change of 0 ms was
   logged on 2026-11-26 at 01:40:27. The research uses the exchange time `E`, so this matters only for
   latency on those days.
-- Which days the research will use is decided with it; no threshold is applied here. The always-on
-  PC's days will get their own report.
+- Which days the research will use is decided with it; no threshold is applied here.
+
+### The always-on PC
+
+`python days.py --parquet data\parquet_msi --top 1000` on the first batch (hours `2026-11-27T22` to
+`2026-11-28T23`):
+
+| Day (UTC) | Hours | Time coverage | Book coverage | Holes, longest | Sequence gaps | Snapshot checks (top 1000) | Mismatched levels | Unexplained |
+|---|---|---|---|---|---|---|---|---|
+| 2026-11-27 (from 22:40) | 2 | 5.52 % | 5.52 % | 0 | 0 | 7 | 0 | 0 |
+| 2026-11-28 | 24 | 100.00 % | 100.00 % | 0 | 0 | 144 | 0 | 0 |
+
+- 2026-11-28 is the first day of the recording without a hole: one connection the whole day, 855,527
+  depth events and 2,430,799 trades, no sequence gap, and not one mismatched level in 144 snapshot
+  checks over the top 1000 levels per side. The two hours of 2026-11-27 are the ones compared with the
+  laptop's capture (next section): the same 47,196 depth events and 88,519 trades.
+- All the always-on PC's hours so far, checked on that PC
+  ([`continuity_msi_2026-11-30.txt`](docs/continuity_msi_2026-11-30.txt), 2026-11-27 22:40:29 to
+  2026-11-30 00:15:20, 49.58 h): 4 connections with data, no sequence gap, and 3 holes of 35.7, 13.7
+  and 30.5 s (79.9 s, coverage 99.96 %).
+- The first connection lasted 45.68 h. Binance's documentation says that a connection to
+  `stream.binance.com` is valid for 24 hours; this one was not closed at the 24-hour mark. The
+  recorder reconnects whenever a connection ends, so it relies on neither.
+- The three holes came within 92 minutes of 2026-11-29 (20:20 to 21:52). Each time, messages stopped
+  arriving, and the WebSocket library's keepalive (a ping every 20 s; the connection is closed when no
+  answer comes within 20 s) ended the connection 32, 11 and 8 s after the last message
+  (`1011 keepalive ping timeout`). The recorder started a new connection 1 s later; once, that
+  connection timed out in its opening handshake (10 s) and the next attempt, 2 s later, succeeded.
+  Waiting for the keepalive took 51 of the 79.9 s.
+- The PC's Wi-Fi log ([`wlan_events_msi_2026-11-27_30.txt`](docs/wlan_events_msi_2026-11-27_30.txt))
+  shows no disconnection during the recording. Whether the internet connection or Binance stalled is
+  not identified: two clock requests timed out in the short connections between the holes, and one
+  clock request of the first connection failed to resolve `api.binance.com` (DNS), at a time the next
+  batch of hours will show.
+- Clock ([`windows_time_events_msi_2026-11-27_30.txt`](docs/windows_time_events_msi_2026-11-27_30.txt)):
+  Windows stepped the always-on PC's clock by −1,318 ms on 2026-11-29 at 14:00:17, 39.6 h after the
+  manual sync of 2026-11-27 22:26:07 (+2,237 ms, before the recording started): the clock had gained
+  1.32 s, about 33 ms per hour (≈ 9 ppm). It went from 14:00:18.70 back to 14:00:17.39, inside the
+  same hour, so no line went into the previous hour's file. The other logged changes were of 0 to 1 ms.
+  As for the laptop, this matters for latency only.
 
 ## Two independent captures of the same streams ([`capture_comparison_2026-11-27.txt`](docs/capture_comparison_2026-11-27.txt))
 
@@ -528,7 +583,8 @@ order and output the top of book after every event. The ladder keeps that order 
 - A snapshot shows at most 5000 levels per side: deeper levels that do not change after sync are
   unknown (the *untracked* mismatches above). Research features will use the top levels.
 - After a sequence gap the book would wait for the next snapshot, up to 10 min (no gap occurred here).
-- One connection per PC: every reconnect leaves a hole (81.2 s for 4 reconnects in the 24 h window).
+- One connection per PC: every reconnect leaves a hole (81.2 s for 4 reconnects in the 24 h window;
+  79.9 s in 3 holes in the always-on PC's first 49.58 h).
   Captures from two PCs could fill each other's holes (their event boundaries are identical), but
   none are merged yet; the two captures overlap only for 79.5 minutes of one night, on one network.
 - Clock: the absolute one-way latency is uncertain by about ±RTT/2 (≈ ±120 ms) from the clock samples
@@ -539,7 +595,8 @@ order and output the top of book after every event. The ladder keeps that order 
 - `rx_ns` is distorted by stalls of up to about 20 s.
 - The recorder writes through a 64 KiB buffer: a crash can lose the last buffered lines (the ETL and
   the checker skip a truncated last line).
-- One symbol, one venue, one day: nothing here is yet a statistical result about markets.
+- One symbol, one venue, three full days so far (2026-11-25 and 2026-11-26 from the laptop, 2026-11-28
+  from the always-on PC): nothing here is yet a statistical result about markets.
 - Speed was measured on one laptop with the recorder running; per-event timings have the 100 ns
   resolution of the Windows clock. The timings depend on the machine's state: in a power-saving state
   every engine, the Python reference included, ran markedly slower, and the process was not pinned to a
@@ -577,7 +634,7 @@ order and output the top of book after every event. The ladder keeps that order 
 | `bench.py` | speed of the engines on in-memory data; per-event times split by sync, snapshot check and window move; profile of where the updates land, in levels and in ticks |
 | `tests/` | pytest: the recorder's snapshot retry policy (fake HTTP session); book operations and comparison; sync, gap/resync, stale events, validation and mismatch classification; end-to-end raw log → ETL → Parquet → replay on a synthetic market with a known true book; clock offset recovery, path-asymmetry bias, drift, interpolation; C++ books and replay against the Python reference on scenarios, random multi-session streams and Parquet, also for the k best levels per side after every event; two synthetic captures with holes, changed fields, split and shifted event boundaries, gaps, duplicates and known clock offsets; the hour windows of the reports; per-day intervals cut at midnight, and two sessions across midnight with a hole and a sequence gap |
 | `docs/` | the reports quoted above |
-| `data/` | raw logs and Parquet (git-ignored) |
+| `data/` | raw logs and Parquet of both PCs: `raw/` and `parquet/` (laptop), `raw_msi/` and `parquet_msi/` (always-on PC); git-ignored |
 
 Reports in `docs/` and the commands that produced them:
 
@@ -598,6 +655,10 @@ Reports in `docs/` and the commands that produced them:
 | `windows_time_events_2026-11-27.txt` | the same `Get-WinEvent` command on both PCs, 8 hours back |
 | `days_huawei.txt` | `python days.py --top 1000 --from 2026-11-24T23 --to 2026-11-27T23` |
 | `windows_time_events_2026-11-25_28.txt` | the same `Get-WinEvent` command on the laptop with `StartTime=[datetime]'2026-11-25 19:00'` (local time) |
+| `days_msi.txt` | `python days.py --parquet data\parquet_msi --top 1000` (the first batch of the always-on PC's hours, `2026-11-27T22` to `2026-11-28T23`) |
+| `continuity_msi_2026-11-30.txt` | `python check_continuity.py data\raw\BTCUSDT\*.log*` on the always-on PC, 2026-11-30 at 00:15 (all its hours) |
+| `windows_time_events_msi_2026-11-27_30.txt` | the same `Get-WinEvent` command on the always-on PC with `StartTime=[datetime]'2026-11-27 23:00'` (local time; messages in English) |
+| `wlan_events_msi_2026-11-27_30.txt` | `Get-WinEvent` on the log `Microsoft-Windows-WLAN-AutoConfig/Operational`, events 8001 (connected), 8002 (failed to connect) and 8003 (disconnected), from 2026-11-27 23:00 local time, on the always-on PC |
 
 ## References
 

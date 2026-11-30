@@ -1,0 +1,89 @@
+﻿
+
+TimeCreated : 29.11.2026 15:00:17
+Message     : The system time has changed to ‎2026‎-‎11‎-‎29T14:00:17.558918800Z from ‎2026‎-‎11‎-‎29T14:00:17.558179900Z.
+              Time Delta: 0 ms
+              
+              Change Reason: An application or system component changed the time.
+              Process: '\Device\HarddiskVolume3\Windows\System32\svchost.exe' (PID 1884).
+              
+              RTC time: ‎2026‎-‎11‎-‎29T15:00:17.558918800Z
+              Current time zone bias: -60
+              RTC time is in UTC: false
+              System time was based on RTC time: false
+
+TimeCreated : 29.11.2026 15:00:17
+Message     : The system time has changed to ‎2026‎-‎11‎-‎29T14:00:17.476645000Z from ‎2026‎-‎11‎-‎29T14:00:17.476425700Z.
+              Time Delta: 0 ms
+              
+              Change Reason: An application or system component changed the time.
+              Process: '\Device\HarddiskVolume3\Windows\System32\svchost.exe' (PID 1884).
+              
+              RTC time: ‎2026‎-‎11‎-‎29T15:00:17.476645000Z
+              Current time zone bias: -60
+              RTC time is in UTC: false
+              System time was based on RTC time: false
+
+TimeCreated : 29.11.2026 15:00:17
+Message     : The system time has changed to ‎2026‎-‎11‎-‎29T14:00:17.385527500Z from ‎2026‎-‎11‎-‎29T14:00:18.703582100Z.
+              Time Delta: -1318 ms
+              
+              Change Reason: An application or system component changed the time.
+              Process: '\Device\HarddiskVolume3\Windows\System32\svchost.exe' (PID 1884).
+              
+              RTC time: ‎2026‎-‎11‎-‎29T15:00:17.385527500Z
+              Current time zone bias: -60
+              RTC time is in UTC: false
+              System time was based on RTC time: false
+
+TimeCreated : 28.11.2026 06:51:37
+Message     : The system time has changed to ‎2026‎-‎11‎-‎28T05:51:37.489999700Z from ‎2026‎-‎11‎-‎28T05:51:37.490058500Z.
+              Time Delta: 0 ms
+              
+              Change Reason: An application or system component changed the time.
+              Process: '\Device\HarddiskVolume3\Windows\System32\svchost.exe' (PID 4648).
+              
+              RTC time: ‎2026‎-‎11‎-‎28T06:51:37.489999700Z
+              Current time zone bias: -60
+              RTC time is in UTC: false
+              System time was based on RTC time: false
+
+TimeCreated : 27.11.2026 23:26:09
+Message     : The system time has changed to ‎2026‎-‎11‎-‎27T22:26:09.077935100Z from ‎2026‎-‎11‎-‎27T22:26:09.078188300Z.
+              Time Delta: 0 ms
+              
+              Change Reason: An application or system component changed the time.
+              Process: '\Device\HarddiskVolume3\Windows\System32\svchost.exe' (PID 19572).
+              
+              RTC time: ‎2026‎-‎11‎-‎27T23:26:09.077935100Z
+              Current time zone bias: -60
+              RTC time is in UTC: false
+              System time was based on RTC time: false
+
+TimeCreated : 27.11.2026 23:26:08
+Message     : The system time has changed to ‎2026‎-‎11‎-‎27T22:26:07.945981100Z from ‎2026‎-‎11‎-‎27T22:26:07.944925400Z.
+              Time Delta: 1 ms
+              
+              Change Reason: An application or system component changed the time.
+              Process: '\Device\HarddiskVolume3\Windows\System32\svchost.exe' (PID 19572).
+              
+              RTC time: ‎2026‎-‎11‎-‎27T23:26:07.945981100Z
+              Current time zone bias: -60
+              RTC time is in UTC: false
+              System time was based on RTC time: false
+
+TimeCreated : 27.11.2026 23:26:07
+Message     : The system time has changed to ‎2026‎-‎11‎-‎27T22:26:07.864879800Z from ‎2026‎-‎11‎-‎27T22:26:05.627746900Z.
+              Time Delta: 2237 ms
+              
+              Change Reason: An application or system component changed the time.
+              Process: '\Device\HarddiskVolume3\Windows\System32\svchost.exe' (PID 19572).
+              
+              RTC time: ‎2026‎-‎11‎-‎27T23:26:07.864879800Z
+              Current time zone bias: -60
+              RTC time is in UTC: false
+              System time was based on RTC time: false
+
+
+
+

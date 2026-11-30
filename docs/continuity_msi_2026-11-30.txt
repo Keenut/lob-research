@@ -1,0 +1,24 @@
+﻿session 1795819228: 2026-11-27 22:40:29Z -> 2026-11-29 20:21:21Z (45.68 h)  events=1630308 synced=True ignored_old=3 overlaps=0 gaps=0 unsynced_buffer=0
+    latency rx-E: p50=664 ms  p99=1421 ms
+    log error x1: clock ClientConnectorDNSError(ConnectionKey(host='api.binance.com', port=443, is_ssl=True, ssl=True, proxy=None, proxy_auth=None, proxy_head
+    log error x1: ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive ping timeout'), None)
+session 1795983682: 2026-11-29 20:21:23Z -> 2026-11-29 21:42:34Z (1.35 h)  events=48182 synced=True ignored_old=6 overlaps=0 gaps=0 unsynced_buffer=0
+    latency rx-E: p50=338 ms  p99=455 ms
+    log error x1: clock TimeoutError()
+    log error x1: ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive ping timeout'), None)
+session 1795988555: 2026-11-29 21:42:36Z -> 2026-11-29 21:52:01Z (0.16 h)  events=5448 synced=True ignored_old=2 overlaps=0 gaps=0 unsynced_buffer=0
+    latency rx-E: p50=360 ms  p99=1806 ms
+    log error x1: clock TimeoutError()
+    log error x1: ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive ping timeout'), None)
+session 1795989122: 2026-11-29 21:52:12Z -> 2026-11-29 21:52:12Z (0.00 h)  events=0 synced=False ignored_old=0 overlaps=0 gaps=0 unsynced_buffer=0
+    log error x1: TimeoutError('timed out during opening handshake')
+session 1795989134: 2026-11-29 21:52:23Z -> 2026-11-30 00:15:20Z (2.38 h)  events=85456 synced=True ignored_old=3 overlaps=0 gaps=0 unsynced_buffer=0
+    latency rx-E: p50=403 ms  p99=540 ms
+
+data holes between consecutive sessions with depth data:
+    1795819228 -> 1795983682: 35.7 s  (2026-11-29 20:20:49Z to 2026-11-29 20:21:25Z)
+    1795983682 -> 1795988555: 13.7 s  (2026-11-29 21:42:23Z to 2026-11-29 21:42:36Z)
+    1795988555 -> 1795989134: 30.5 s  (2026-11-29 21:51:53Z to 2026-11-29 21:52:23Z)
+
+total: sessions=5 (4 with data)  sequence gaps=0  holes=3 (79.9 s of 49.58 h, coverage 99.96%)
+receive latency (rx - E): p50=601 ms  p99=1420 ms  (includes the clock offset between your PC and Binance)
