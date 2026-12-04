@@ -1,0 +1,19 @@
+﻿data\features\BTCUSDT: 5 days, intervals of 10 s of E, 10 levels
+
+day        intervals depth BTC b ticks/BTC   (s.e.) R2 lvl 1    oos intervals R2 lvls    oos
+2026-11-24       277      2.97      33.945  (1.774)    0.659      -       277   0.708      -
+2026-11-25     8,626      2.52      44.913  (0.629)    0.551  0.516     8,626   0.578  0.507
+2026-11-26     8,620      2.93      37.906  (0.647)    0.530  0.500     8,620   0.557  0.472
+2026-11-27     8,175      2.77      42.764  (0.926)    0.452  0.442     8,175   0.478  0.463
+2026-11-28         0      3.89           -      (-)        -      -         0       -      -
+all days      25,698                42.312  (0.427)    0.512           25,698   0.533
+
+all days, multi-level fit, b_m in ticks per BTC (s.e.):
+  m=1: 37.435 (1.082)  m=2: -10.578 (3.270)  m=3: -4.778 (3.341)  m=4: -6.115 (3.786)  m=5: -4.041 (4.680)  m=6: 9.906 (5.380)  m=7: 23.398 (5.384)  m=8: -0.237 (5.979)  m=9: 40.424 (5.853)  m=10: 24.649 (5.439)
+
+intervals   10 s intervals of E used for the level-1 fit (none of their rows starts a run); the second
+            'intervals' column: those with all 10 levels present, for the multi-level fit
+depth BTC   mean of (bid_qty + ask_qty) / 2 over the day's rows
+b           slope of dP (ticks) on OFI at level 1 (BTC), with an intercept; s.e. robust to heteroskedasticity (HC1)
+R2, oos     in sample; out of sample with the coefficients of the previous day that had a fit
+            (fits need at least 100 intervals; '-' otherwise)

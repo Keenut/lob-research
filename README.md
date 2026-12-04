@@ -8,7 +8,8 @@ book and replay engine checked against that reference, and clock-corrected laten
 clock/latency analysis are done. The microstructure research has started: the C++ engine gives the
 k best levels of each side after every event, and `features.py` turns them and the trades into the
 first features (spread, depth imbalance, order flow imbalance per level, trade flow), one row per
-event and one file per day. The trading simulator is planned.
+event and one file per day. First result: the order flow at the best quotes explains about half of the
+variance of 10-second mid-price changes on the laptop's full days. The trading simulator is planned.
 
 Unless a section names another window, the numbers below were measured on the 24 UTC hour files
 `2026-11-24T23` to `2026-11-25T22`. All of them come from the reports in [`docs/`](docs/). All times
@@ -24,6 +25,7 @@ are UTC.
 | C++17 L2 book and replay engine (pybind11): sorted vector, `std::map` and a price ladder designed from a profile of the update stream; differential tests against the Python reference; benchmark | done |
 | Features, step 1: the k best levels of each side after every event from the C++ engine, with the exchange time `E` of each event; checked against the Python reference | done |
 | Features, step 2: one row per applied event (best quotes, mid, spread, weighted mid, depth imbalance, order flow imbalance at levels 1 to 10, trades since the previous event), one Parquet file per UTC day; checked against a naive per-event reference | done |
+| Order flow imbalance against 10-second price changes (Cont, Kukanov and Stoikov), per day, in and out of sample | done |
 | Microstructure research (spread, depth imbalance, order flow imbalance, microprice, short-horizon prediction) | in progress |
 | Simulator (Avellaneda–Stoikov quoting, signal-based taking, fees, latency and queue models, P&L attribution) | planned |
 
@@ -109,6 +111,7 @@ python crosscheck.py                                 # Python and C++ engines mu
 python crosscheck.py --depth 10                      # also the 10 best levels per side after every event
 python features.py                                   # features per applied event, one Parquet file per UTC day
 python check_trades.py                               # every trade inside a run of its session, or why not
+python ofi_regression.py                             # order flow imbalance against 10 s price changes, per day
 python bench.py                                      # speed (data already in memory) and update profile
 ```
 
@@ -368,6 +371,52 @@ midnight to one Parquet file per day, nulls and types included. Of 49 bugs injec
   handshakes timed out, 10 connections were closed by the keepalive, 3 DNS lookups failed, and 52 of
   its 59 minutes had a latency spike above 500 ms. Since commit a1d3955, made that evening, a failed
   snapshot request is retried after 5 s.
+
+## Order flow imbalance and price changes (`ofi_regression.py`)
+
+The first research question, after Cont, Kukanov and Stoikov (2014) on 50 US stocks: does the order
+flow at the best quotes explain the price change over the same short interval? The exchange time `E`
+is cut into 10 s intervals. For each interval, dP is the change of the mid price in ticks from the row
+just before the interval to its last row, and OFI(m) the sum of the rows' `ofi_m`, which covers exactly
+the same book changes. Intervals with a run start are left out (their first row has no previous row in
+the same run). Per day, least squares with an intercept: dP = a + b·OFI(1), with a standard error robust
+to heteroskedasticity, and dP on OFI(1) … OFI(10) together (the multi-level OFI of Xu, Gould and
+Howison). R² in sample, and out of sample with the coefficients of the previous day.
+
+The laptop's days ([`ofi_regression_huawei.txt`](docs/ofi_regression_huawei.txt)):
+
+| Day (UTC) | Intervals | Depth at the best quotes | b, ticks per BTC (s.e.) | R², level 1 | with the previous day's b | R², 10 levels | with the previous day's coefficients |
+|---|---|---|---|---|---|---|---|
+| 2026-11-24 (from 23:02) | 277 | 2.97 BTC | 33.9 (1.8) | 0.659 | – | 0.708 | – |
+| 2026-11-25 | 8,626 | 2.52 BTC | 44.9 (0.6) | 0.551 | 0.516 | 0.578 | 0.507 |
+| 2026-11-26 | 8,620 | 2.93 BTC | 37.9 (0.6) | 0.530 | 0.500 | 0.557 | 0.472 |
+| 2026-11-27 | 8,175 | 2.77 BTC | 42.8 (0.9) | 0.452 | 0.442 | 0.478 | 0.463 |
+| All four, one fit | 25,698 | | 42.3 (0.4) | 0.512 | | 0.533 | |
+
+- **The order flow at the best quotes explains about half of the variance of the 10-second mid-price
+  changes:** R² 0.45 to 0.55 on the full days, with a slope of 38 to 45 ticks (0.38 to 0.45 USDT) per
+  BTC of net buying flow. Cont et al.'s regressions on 50 NYSE stocks reach a mean R² of about 65 %
+  (as Xu, Gould and Howison summarize them).
+- **The relation carries over to the next day:** with the previous day's coefficients the R² is lower
+  by 0.01 to 0.04 only.
+- **The deeper levels do not help out of sample here.** Ten levels add 0.02 to 0.03 of R² in sample, but
+  with the previous day's coefficients they beat level 1 only on 2026-11-27 (0.463 against 0.442) and
+  do worse on 2026-11-25 and 2026-11-26. In the fit over all four days the coefficients of levels 2 to
+  10 change sign from level to level (−10.6 at level 2, +40.4 at level 9 ticks per BTC): the mark of
+  strongly correlated regressors rather than of a stable effect. On six Nasdaq stocks, Xu, Gould and
+  Howison found the out-of-sample fit improving with each added level; on these three days it does not.
+- **Depth:** on the three full days the slope was smaller when the depth at the best quotes was larger
+  (2.52 BTC: 44.9; 2.77 BTC: 42.8; 2.93 BTC: 37.9 ticks per BTC), the direction of the inverse
+  proportionality that Cont et al. found. Three days cannot measure that relation.
+- This is a contemporaneous relation: it explains a price change by the order flow of the same
+  interval, which is not known before the interval ends. It predicts nothing by itself; prediction from
+  the past flow comes later (labels and walk-forward validation).
+
+Verification (`tests/test_ofi_regression.py`, Linux): the intervals against a plain loop (run starts,
+stalls that leave intervals empty, E going back across an interval's start, a missing level, an empty
+side, a day file that starts inside a run); a noise-free linear relation recovered exactly although the
+mid jumps at every run start; least squares, HC1 standard errors and R² against closed forms; the
+command line on synthetic day files. All 16 bugs injected into `ofi_regression.py` were caught.
 
 ## Clock and latency (`clock.py`)
 
@@ -748,7 +797,8 @@ order and output the top of book after every event. The ladder keeps that order 
 | `bench.py` | speed of the engines on in-memory data; per-event times split by sync, snapshot check and window move; profile of where the updates land, in levels and in ticks |
 | `features.py` | features per applied depth event from the C++ engine's best levels and the trades (quotes, spread, weighted mid, depth imbalance, order flow imbalance per level, trade flow), split into runs, one Parquet file per UTC day of `E` |
 | `check_trades.py` | accounts for every trade against the feature files: inside a run (it must add up to the trades the features counted), before the first or after the last row of its session, between two runs, or in a session that never synced |
-| `tests/` | pytest: the recorder's snapshot retry policy (fake HTTP session); book operations and comparison; sync, gap/resync, stale events, validation and mismatch classification; end-to-end raw log → ETL → Parquet → replay on a synthetic market with a known true book; clock offset recovery, path-asymmetry bias, drift, interpolation; C++ books and replay against the Python reference on scenarios, random multi-session streams and Parquet, also for the k best levels per side after every event; two synthetic captures with holes, changed fields, split and shifted event boundaries, gaps, duplicates and known clock offsets; the hour windows of the reports; per-day intervals cut at midnight, and two sessions across midnight with a hole and a sequence gap; the features per event by hand, against a naive per-event reference on random streams, and end to end from raw logs to one Parquet file per day; the trade accounting against a count in Python and by hand |
+| `ofi_regression.py` | order flow imbalance against the mid-price change over 10 s intervals of `E`, per day: level 1 and 10 levels, in and out of sample |
+| `tests/` | pytest: the recorder's snapshot retry policy (fake HTTP session); book operations and comparison; sync, gap/resync, stale events, validation and mismatch classification; end-to-end raw log → ETL → Parquet → replay on a synthetic market with a known true book; clock offset recovery, path-asymmetry bias, drift, interpolation; C++ books and replay against the Python reference on scenarios, random multi-session streams and Parquet, also for the k best levels per side after every event; two synthetic captures with holes, changed fields, split and shifted event boundaries, gaps, duplicates and known clock offsets; the hour windows of the reports; per-day intervals cut at midnight, and two sessions across midnight with a hole and a sequence gap; the features per event by hand, against a naive per-event reference on random streams, and end to end from raw logs to one Parquet file per day; the trade accounting against a count in Python and by hand; the OFI regression's intervals against a loop and its least squares against closed forms |
 | `docs/` | the reports quoted above |
 | `data/` | raw logs, Parquet and features of both PCs: `raw/`, `parquet/` and `features/` (laptop), `raw_msi/`, `parquet_msi/` and `features_msi/` (always-on PC); git-ignored |
 
@@ -775,6 +825,7 @@ Reports in `docs/` and the commands that produced them:
 | `features_huawei.txt` | `python features.py` (all the laptop's converted hours, `2026-11-24T23` to `2026-11-27T23`) |
 | `trades_check_huawei.txt` | `python check_trades.py`, after the run of `features.py` above |
 | `explore_2026-11-27T14.txt` | `python explore.py --from 2026-11-27T14 --to 2026-11-27T14` (the hour of the session that never synced) |
+| `ofi_regression_huawei.txt` | `python ofi_regression.py`, after the run of `features.py` on all the laptop's hours |
 | `continuity_msi_2026-11-30.txt` | `python check_continuity.py data\raw\BTCUSDT\*.log*` on the always-on PC, 2026-11-30 at 00:15 (all its hours) |
 | `windows_time_events_msi_2026-11-27_30.txt` | the same `Get-WinEvent` command on the always-on PC with `StartTime=[datetime]'2026-11-27 23:00'` (local time; messages in English) |
 | `wlan_events_msi_2026-11-27_30.txt` | `Get-WinEvent` on the log `Microsoft-Windows-WLAN-AutoConfig/Operational`, events 8001 (connected), 8002 (failed to connect) and 8003 (disconnected), from 2026-11-27 23:00 local time, on the always-on PC |
