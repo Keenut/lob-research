@@ -5,9 +5,10 @@ an ETL to Parquet, a Python reference L2 order book validated against exchange s
 book and replay engine checked against that reference, and clock-corrected latency measurement.
 
 **Status: in progress.** Data capture, the Python reference book, the C++ engine and the
-clock/latency analysis are done. The microstructure research has started: the C++ engine now gives
-the k best levels of each side after every event, the input of the order-book features. The trading
-simulator is planned.
+clock/latency analysis are done. The microstructure research has started: the C++ engine gives the
+k best levels of each side after every event, and `features.py` turns them and the trades into the
+first features (spread, depth imbalance, order flow imbalance per level, trade flow), one row per
+event and one file per day. The trading simulator is planned.
 
 Unless a section names another window, the numbers below were measured on the 24 UTC hour files
 `2026-11-24T23` to `2026-11-25T22`. All of them come from the reports in [`docs/`](docs/). All times
@@ -22,6 +23,7 @@ are UTC.
 | Data quality per UTC day (time and book coverage, holes, gaps, snapshot checks); every report reproducible on a window of hours | done |
 | C++17 L2 book and replay engine (pybind11): sorted vector, `std::map` and a price ladder designed from a profile of the update stream; differential tests against the Python reference; benchmark | done |
 | Features, step 1: the k best levels of each side after every event from the C++ engine, with the exchange time `E` of each event; checked against the Python reference | done |
+| Features, step 2: one row per applied event (best quotes, mid, spread, weighted mid, depth imbalance, order flow imbalance at levels 1 to 10, trades since the previous event), one Parquet file per UTC day; checked against a naive per-event reference | done |
 | Microstructure research (spread, depth imbalance, order flow imbalance, microprice, short-horizon prediction) | in progress |
 | Simulator (Avellaneda–Stoikov quoting, signal-based taking, fees, latency and queue models, P&L attribution) | planned |
 
@@ -63,6 +65,8 @@ Binance spot, BTCUSDT
    (DuckDB queries)   (L2 book, validation)      (clock offset, latency)
                              |
                       lobcpp: C++ book + replay (cpp/), same results (crosscheck.py)
+                             |
+                      features.py: features per applied event, one Parquet file per UTC day
 ```
 
 Design rules:
@@ -103,6 +107,7 @@ cmake --build build --config Release
 python replay.py --engine cpp-ladder                 # same report as replay.py, C++ engine (price ladder)
 python crosscheck.py                                 # Python and C++ engines must agree exactly
 python crosscheck.py --depth 10                      # also the 10 best levels per side after every event
+python features.py                                   # features per applied event, one Parquet file per UTC day
 python bench.py                                      # speed (data already in memory) and update profile
 ```
 
@@ -254,6 +259,100 @@ covers.
   padding, levels written while not synced, a wrong `E` column, a hook called before the event) were
   all caught, and the sanitizer runs were clean again.
 - On real data: the same results as the Python reference with both windows (next section).
+
+## Order-book features (`features.py`)
+
+One row per applied depth event (the book is synced and the event is not stale), computed in NumPy
+from the C++ engine's 10 best levels per side after every event and from the trades, and written as
+one Parquet file per UTC day of the exchange time `E`: `data/features/<SYMBOL>/<YYYY-MM-DD>.parquet`
+(`data/features_msi/` for the always-on PC). Prices in USDT, quantities in BTC.
+
+| Columns | Meaning |
+|---|---|
+| `event_ms`, `rx_ns`, `session`, `last_id` | exchange time `E` (the research clock), receive time (for latency models only), session, last update id `u` |
+| `run_start` | first row of a run: a stretch of one session with a synced book and no sequence gap |
+| `bid_px`, `bid_qty`, `ask_px`, `ask_qty`, `mid`, `spread_ticks` | best quotes, mid price, spread in ticks of 0.01 USDT |
+| `wmid` | weighted mid (P<sub>a</sub>·Q<sub>b</sub> + P<sub>b</sub>·Q<sub>a</sub>) / (Q<sub>b</sub> + Q<sub>a</sub>) |
+| `imb_1`, `imb_5`, `imb_10` | depth imbalance (ΣQ<sub>b</sub> − ΣQ<sub>a</sub>) / (ΣQ<sub>b</sub> + ΣQ<sub>a</sub>) over the 1, 5 and 10 best levels |
+| `ofi_1` … `ofi_10` | order flow imbalance at level m between the previous row of the run and this one |
+| `trade_count`, `buy_qty`, `sell_qty` | trades of the session with trade time in (E(n−1), E(n)], split by the side that took liquidity |
+
+Order flow imbalance at level m, with p and q the price and quantity of the m-th best bid (b) or ask (a)
+(Cont, Kukanov and Stoikov 2014 for m = 1; per level as in the multi-level OFI of Xu, Gould and
+Howison): e<sub>m</sub>(n) = q<sub>b</sub>(n)·1{p<sub>b</sub>(n) ≥ p<sub>b</sub>(n−1)} −
+q<sub>b</sub>(n−1)·1{p<sub>b</sub>(n) ≤ p<sub>b</sub>(n−1)} − q<sub>a</sub>(n)·1{p<sub>a</sub>(n) ≤
+p<sub>a</sub>(n−1)} + q<sub>a</sub>(n−1)·1{p<sub>a</sub>(n) ≥ p<sub>a</sub>(n−1)}. Positive means buying
+pressure: bids added or raised, asks removed or lifted.
+
+Design choices:
+
+- **The engine outputs the book, Python computes the features.** The k best levels are a stable
+  interface, verified once against the Python reference; features change often during research and
+  are a few vectorized lines each, with their own tests.
+- **Runs, not only sessions.** A feature that compares a row with the previous one (OFI, trades since
+  the previous event) must not compare across a jump of the book. A run ends at a new session, at an
+  unsynced event, and at a sequence gap, also when the next snapshot resyncs the book on the gap event
+  itself: that event is then applied like any other, so its status does not show the resync. The rule
+  of the replay does: event n continues the run of the previous applied event p only if
+  U(n) ≤ u(p) + 1. Stale events make no row and do not end a run.
+- **Missing, not zero:** those features are missing at the first row of a run, and OFI at level m also
+  where the m-th level is missing. Missing values are NaN in memory and null in Parquet: DuckDB's `avg`
+  and `count` skip a null but not a NaN.
+- **Exact arithmetic inside:** the comparisons and sums run on integer ticks and lots; values become
+  USDT and BTC at the end.
+- **Trades by exchange time, within the session.** A trade with time T in (E(n−1), E(n)] belongs to
+  event n, one exactly at E(n) included: depth events and trades have separate sequences, so their
+  order is known only to the millisecond. E is taken as its running maximum within the run, so the
+  intervals never overlap even if E went back, and no trade counts twice. The hour files are cut by
+  receive time, so the trades of an interval next to an hour's edge are read from the neighbouring
+  hour files too.
+- **Hour by hour.** The replay runs once over the whole window, one hour per call; the last row of
+  the open run is carried to the next hour. A day is written once the first hour of the next day has
+  been processed (the receive and the exchange clocks differ by seconds). A day that the chosen window
+  cuts (one of its hours, 23:00 the day before or 00:00 the day after exists but lies outside
+  `--from/--to`) is not written, so a narrow test window never overwrites a complete day.
+- **The weighted mid is not the micro-price.** Stoikov's micro-price (2018) is the expected future mid
+  given the imbalance and the spread, estimated from data; the weighted mid is a first approximation.
+
+Limits: the depth stream comes in 100 ms batches, so OFI is measured per batch, and orders that appear
+and vanish inside a batch are invisible. L2 data: no queue positions.
+
+Verification (`tests/test_features.py`, Linux): by hand, OFI with the price moving up, staying and
+moving down on each side, imbalance, spread and weighted mid, the runs (sync, resync after a gap,
+resync on the gap event, an old event after a gap, a new session whose ids continue the old one's,
+stale events), every split of a stream into chunks, and the trade interval bounds; every column
+against a naive per-event reference written from the definitions (Python book of `replay.py`, whose
+book object is replaced at every sync, so `book is previous_book` finds the runs without the U/u rule;
+Python integers and fractions; a linear scan over the trades) on random multi-session streams through
+four C++ engines and 1 to 3 chunks; end to end from raw logs with depth and trade lines across
+midnight to one Parquet file per day, nulls and types included. Of 49 bugs injected into `features.py`,
+48 were caught; the other one changes no output (an equivalent mutant).
+
+### First run: the laptop's days ([`features_huawei.txt`](docs/features_huawei.txt))
+
+`python features.py` on all the laptop's converted hours (`2026-11-24T23` to `2026-11-27T23`, 73 files):
+24.4 s. Days are days of the exchange time `E`.
+
+| Day (UTC) | Rows | Runs | Spread 1 tick | 2 ticks | 3 ticks or more | Widest spread |
+|---|---|---|---|---|---|---|
+| 2026-11-24 (from 23:02) | 27,415 | 2 | 99.95 % | 0.00 % | 0.04 % | 6.02 USDT |
+| 2026-11-25 | 861,515 | 5 | 99.78 % | 0.02 % | 0.20 % | 46.34 USDT |
+| 2026-11-26 | 856,807 | 7 | 99.93 % | 0.01 % | 0.06 % | 17.18 USDT |
+| 2026-11-27 | 813,611 | 27 | 99.87 % | 0.01 % | 0.12 % | 24.00 USDT |
+
+- A row is a 100 ms batch with a synced book. The runs equal the syncs that `days.py` counts on each
+  day (2, 5, 7, 27): no sequence gap, so every run starts with a new session. Values are missing only
+  at the first row of a run: no empty side, no missing level among the 10 best and no crossed book
+  (spread ≤ 0) on any day.
+- **The spread was one tick (0.01 USDT) at 99.78 % to 99.95 % of the rows:** the minimum spread is
+  binding almost all the time. Spreads of three ticks or more were more frequent than spreads of two
+  ticks (0.20 % against 0.02 % of the rows on 2026-11-25), and the widest reached 46.34 USDT. When they
+  happen and why is not examined yet.
+- One more file holds 15 rows dated 2026-11-28: events of the first 1.5 s after midnight (exchange
+  time) that the laptop received before midnight by its own clock, which was about 1.56 s behind the
+  exchange's that night (the capture comparison below: offset +1,557.2 ms). They sit in the hour file
+  `2026-11-27T23`; the laptop's last hour file, `2026-11-28T00`, is not converted. This is why a
+  window that leaves out 23:00 of the day before counts as cutting a day.
 
 ## Clock and latency (`clock.py`)
 
@@ -632,9 +731,10 @@ order and output the top of book after every event. The ladder keeps that order 
 | `bookdata.py` | Parquet → integer NumPy arrays for the C++ engine |
 | `crosscheck.py` | runs the Python reference and the C++ engines (vector, map, price ladder 2^16 and 2^18) on the same data and checks that they agree; with `--depth k`, also on the k best levels per side after every event |
 | `bench.py` | speed of the engines on in-memory data; per-event times split by sync, snapshot check and window move; profile of where the updates land, in levels and in ticks |
-| `tests/` | pytest: the recorder's snapshot retry policy (fake HTTP session); book operations and comparison; sync, gap/resync, stale events, validation and mismatch classification; end-to-end raw log → ETL → Parquet → replay on a synthetic market with a known true book; clock offset recovery, path-asymmetry bias, drift, interpolation; C++ books and replay against the Python reference on scenarios, random multi-session streams and Parquet, also for the k best levels per side after every event; two synthetic captures with holes, changed fields, split and shifted event boundaries, gaps, duplicates and known clock offsets; the hour windows of the reports; per-day intervals cut at midnight, and two sessions across midnight with a hole and a sequence gap |
+| `features.py` | features per applied depth event from the C++ engine's best levels and the trades (quotes, spread, weighted mid, depth imbalance, order flow imbalance per level, trade flow), split into runs, one Parquet file per UTC day of `E` |
+| `tests/` | pytest: the recorder's snapshot retry policy (fake HTTP session); book operations and comparison; sync, gap/resync, stale events, validation and mismatch classification; end-to-end raw log → ETL → Parquet → replay on a synthetic market with a known true book; clock offset recovery, path-asymmetry bias, drift, interpolation; C++ books and replay against the Python reference on scenarios, random multi-session streams and Parquet, also for the k best levels per side after every event; two synthetic captures with holes, changed fields, split and shifted event boundaries, gaps, duplicates and known clock offsets; the hour windows of the reports; per-day intervals cut at midnight, and two sessions across midnight with a hole and a sequence gap; the features per event by hand, against a naive per-event reference on random streams, and end to end from raw logs to one Parquet file per day |
 | `docs/` | the reports quoted above |
-| `data/` | raw logs and Parquet of both PCs: `raw/` and `parquet/` (laptop), `raw_msi/` and `parquet_msi/` (always-on PC); git-ignored |
+| `data/` | raw logs, Parquet and features of both PCs: `raw/`, `parquet/` and `features/` (laptop), `raw_msi/`, `parquet_msi/` and `features_msi/` (always-on PC); git-ignored |
 
 Reports in `docs/` and the commands that produced them:
 
@@ -656,6 +756,7 @@ Reports in `docs/` and the commands that produced them:
 | `days_huawei.txt` | `python days.py --top 1000 --from 2026-11-24T23 --to 2026-11-27T23` |
 | `windows_time_events_2026-11-25_28.txt` | the same `Get-WinEvent` command on the laptop with `StartTime=[datetime]'2026-11-25 19:00'` (local time) |
 | `days_msi.txt` | `python days.py --parquet data\parquet_msi --top 1000` (the first batch of the always-on PC's hours, `2026-11-27T22` to `2026-11-28T23`) |
+| `features_huawei.txt` | `python features.py` (all the laptop's converted hours, `2026-11-24T23` to `2026-11-27T23`) |
 | `continuity_msi_2026-11-30.txt` | `python check_continuity.py data\raw\BTCUSDT\*.log*` on the always-on PC, 2026-11-30 at 00:15 (all its hours) |
 | `windows_time_events_msi_2026-11-27_30.txt` | the same `Get-WinEvent` command on the always-on PC with `StartTime=[datetime]'2026-11-27 23:00'` (local time; messages in English) |
 | `wlan_events_msi_2026-11-27_30.txt` | `Get-WinEvent` on the log `Microsoft-Windows-WLAN-AutoConfig/Operational`, events 8001 (connected), 8002 (failed to connect) and 8003 (disconnected), from 2026-11-27 23:00 local time, on the always-on PC |
@@ -667,5 +768,7 @@ Reports in `docs/` and the commands that produced them:
 - F. Cristian, "Probabilistic clock synchronization", *Distributed Computing* 3 (1989).
 - R. Cont, A. Kukanov, S. Stoikov, "The price impact of order book events", *Journal of Financial
   Econometrics* 12 (2014).
+- K. Xu, M. D. Gould, S. D. Howison, "Multi-level order-flow imbalance in a limit order book",
+  *Market Microstructure and Liquidity* 4 (3–4), 1950011; arXiv:1907.06230 (2019).
 - M. Avellaneda, S. Stoikov, "High-frequency trading in a limit order book", *Quantitative Finance* 8 (2008).
 - S. Stoikov, "The micro-price: a high-frequency estimator of future prices", *Quantitative Finance* 18 (2018).

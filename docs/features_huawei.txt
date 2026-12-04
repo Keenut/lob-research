@@ -1,0 +1,16 @@
+﻿data\parquet\BTCUSDT: hours 2026-11-24T23 .. 2026-11-27T23 (73 files), depth 10 -> data\features\BTCUSDT
+
+day             rows runs    null ofi null trd null book spread 1 tick 2 ticks     3+  max crossed     trades    buy BTC   sell BTC  file
+2026-11-24    27,415    2        2..2        2         0        99.95%   0.00%  0.04%  602       0     54,203     152.52     140.40  written
+2026-11-25   861,515    5        5..5        5         0        99.78%   0.02%  0.20% 4634       0  5,362,449  13,515.65  13,459.93  written
+2026-11-26   856,807    7        7..7        7         0        99.93%   0.01%  0.06% 1718       0  4,163,798   8,742.56   7,716.75  written
+2026-11-27   813,611   27      27..27       27         0        99.87%   0.01%  0.12% 2400       0  4,715,559   9,623.21   9,651.89  written
+2026-11-28        15    0        0..0        0         0       100.00%   0.00%  0.00%    1       0          5       0.07       0.00  written
+
+rows        applied depth events (synced book); runs: rows that start a run (sync, resync, new session)
+null ofi    rows where ofi_m is null, lowest .. highest over m = 1..10 (run starts, missing levels)
+null trd    rows without trade columns (run starts); null book: rows without a mid (a side empty)
+spread      share of rows with a spread of 1, 2, 3 or more ticks (0.01 USDT); crossed: spread <= 0
+trades      trades assigned to the rows (trades before a run's first row are not counted)
+days are UTC days of the exchange time E
+wall time 24.4 s
