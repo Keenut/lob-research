@@ -108,6 +108,7 @@ python replay.py --engine cpp-ladder                 # same report as replay.py,
 python crosscheck.py                                 # Python and C++ engines must agree exactly
 python crosscheck.py --depth 10                      # also the 10 best levels per side after every event
 python features.py                                   # features per applied event, one Parquet file per UTC day
+python check_trades.py                               # every trade inside a run of its session, or why not
 python bench.py                                      # speed (data already in memory) and update profile
 ```
 
@@ -353,6 +354,20 @@ midnight to one Parquet file per day, nulls and types included. Of 49 bugs injec
   exchange's that night (the capture comparison below: offset +1,557.2 ms). They sit in the hour file
   `2026-11-27T23`; the laptop's last hour file, `2026-11-28T00`, is not converted. This is why a
   window that leaves out 23:00 of the day before counts as cutting a day.
+- **Every trade is accounted for** ([`trades_check_huawei.txt`](docs/trades_check_huawei.txt)).
+  `check_trades.py` counts again, with DuckDB from the trade table, where each trade lies against the
+  runs of its session in the feature files. Of the 14,398,942 trades of these hours, 14,296,014 lie
+  inside a run, exactly the sum of `trade_count` in the feature files. The others: 92,378 in the one
+  session that never synced (2026-11-27 14:31:11, 379.9 s long, 243 trades per second against 56 over
+  the whole day), 9,921 before the first row of their session (9,911 of them on 2026-11-27, where
+  syncs took up to 20.9 s that afternoon) and 629 after the last row of their session.
+- That session's snapshot request timed out at 14:31:27, 16 s after its first depth event
+  ([`explore_2026-11-27T14.txt`](docs/explore_2026-11-27T14.txt), logged errors), and the recorder of
+  that day did not retry it: the next snapshot was due 10 minutes later, and the keepalive closed the
+  connection at 14:37:41. The laptop's connection was poor during that whole hour: 11 opening
+  handshakes timed out, 10 connections were closed by the keepalive, 3 DNS lookups failed, and 52 of
+  its 59 minutes had a latency spike above 500 ms. Since commit a1d3955, made that evening, a failed
+  snapshot request is retried after 5 s.
 
 ## Clock and latency (`clock.py`)
 
@@ -732,7 +747,8 @@ order and output the top of book after every event. The ladder keeps that order 
 | `crosscheck.py` | runs the Python reference and the C++ engines (vector, map, price ladder 2^16 and 2^18) on the same data and checks that they agree; with `--depth k`, also on the k best levels per side after every event |
 | `bench.py` | speed of the engines on in-memory data; per-event times split by sync, snapshot check and window move; profile of where the updates land, in levels and in ticks |
 | `features.py` | features per applied depth event from the C++ engine's best levels and the trades (quotes, spread, weighted mid, depth imbalance, order flow imbalance per level, trade flow), split into runs, one Parquet file per UTC day of `E` |
-| `tests/` | pytest: the recorder's snapshot retry policy (fake HTTP session); book operations and comparison; sync, gap/resync, stale events, validation and mismatch classification; end-to-end raw log → ETL → Parquet → replay on a synthetic market with a known true book; clock offset recovery, path-asymmetry bias, drift, interpolation; C++ books and replay against the Python reference on scenarios, random multi-session streams and Parquet, also for the k best levels per side after every event; two synthetic captures with holes, changed fields, split and shifted event boundaries, gaps, duplicates and known clock offsets; the hour windows of the reports; per-day intervals cut at midnight, and two sessions across midnight with a hole and a sequence gap; the features per event by hand, against a naive per-event reference on random streams, and end to end from raw logs to one Parquet file per day |
+| `check_trades.py` | accounts for every trade against the feature files: inside a run (it must add up to the trades the features counted), before the first or after the last row of its session, between two runs, or in a session that never synced |
+| `tests/` | pytest: the recorder's snapshot retry policy (fake HTTP session); book operations and comparison; sync, gap/resync, stale events, validation and mismatch classification; end-to-end raw log → ETL → Parquet → replay on a synthetic market with a known true book; clock offset recovery, path-asymmetry bias, drift, interpolation; C++ books and replay against the Python reference on scenarios, random multi-session streams and Parquet, also for the k best levels per side after every event; two synthetic captures with holes, changed fields, split and shifted event boundaries, gaps, duplicates and known clock offsets; the hour windows of the reports; per-day intervals cut at midnight, and two sessions across midnight with a hole and a sequence gap; the features per event by hand, against a naive per-event reference on random streams, and end to end from raw logs to one Parquet file per day; the trade accounting against a count in Python and by hand |
 | `docs/` | the reports quoted above |
 | `data/` | raw logs, Parquet and features of both PCs: `raw/`, `parquet/` and `features/` (laptop), `raw_msi/`, `parquet_msi/` and `features_msi/` (always-on PC); git-ignored |
 
@@ -757,6 +773,8 @@ Reports in `docs/` and the commands that produced them:
 | `windows_time_events_2026-11-25_28.txt` | the same `Get-WinEvent` command on the laptop with `StartTime=[datetime]'2026-11-25 19:00'` (local time) |
 | `days_msi.txt` | `python days.py --parquet data\parquet_msi --top 1000` (the first batch of the always-on PC's hours, `2026-11-27T22` to `2026-11-28T23`) |
 | `features_huawei.txt` | `python features.py` (all the laptop's converted hours, `2026-11-24T23` to `2026-11-27T23`) |
+| `trades_check_huawei.txt` | `python check_trades.py`, after the run of `features.py` above |
+| `explore_2026-11-27T14.txt` | `python explore.py --from 2026-11-27T14 --to 2026-11-27T14` (the hour of the session that never synced) |
 | `continuity_msi_2026-11-30.txt` | `python check_continuity.py data\raw\BTCUSDT\*.log*` on the always-on PC, 2026-11-30 at 00:15 (all its hours) |
 | `windows_time_events_msi_2026-11-27_30.txt` | the same `Get-WinEvent` command on the always-on PC with `StartTime=[datetime]'2026-11-27 23:00'` (local time; messages in English) |
 | `wlan_events_msi_2026-11-27_30.txt` | `Get-WinEvent` on the log `Microsoft-Windows-WLAN-AutoConfig/Operational`, events 8001 (connected), 8002 (failed to connect) and 8003 (disconnected), from 2026-11-27 23:00 local time, on the always-on PC |

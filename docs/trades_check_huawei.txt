@@ -1,0 +1,27 @@
+﻿trades of data\parquet\BTCUSDT against the runs of data\features\BTCUSDT
+
+day             trades     assigned never_synced before_first between_runs   after_last
+2026-11-24      54,205       54,203            0            2            0            0
+2026-11-25   5,362,523    5,362,463            0            1            0           59
+2026-11-26   4,163,873    4,163,806            0            7            0           60
+2026-11-27   4,818,341    4,715,542       92,378        9,911            0          510
+total       14,398,942   14,296,014       92,378        9,921            0          629
+
+sessions with the most trades not assigned (receive times, UTC)
+   session   first depth event depth events      rows sync after s  length s    trades not assigned
+1795789863 2026-11-27 14:31:11        3,800         0            -     379.9    92,378       92,378
+1795790587 2026-11-27 14:43:12        1,211     1,134         20.9     120.0    24,781        4,106
+1795790815 2026-11-27 14:47:03        1,401     1,346          5.7     140.0    32,266        2,116
+1795792232 2026-11-27 15:10:40       27,375    27,226         14.9    2737.3   419,864          967
+1795788163 2026-11-27 14:02:53        8,371     8,236         13.6     840.2    38,381          796
+1795790735 2026-11-27 14:45:43          400       352          4.9      39.9     7,070          431
+1795790460 2026-11-27 14:41:04        1,001       989          1.2     100.0    31,793          383
+1795791000 2026-11-27 14:50:02       12,024    12,019          1.6    1217.7   277,766          345
+1795790262 2026-11-27 14:37:46          249       229          2.0      39.7    11,861          298
+1795770932 2026-11-27 09:15:34        1,572     1,565          1.2     162.3     4,410          263
+
+days are UTC days of the receive time; assigned: T inside a run of its session (E of the run's first row,
+largest E of the run]; never_synced: the session has no row; before_first / after_last: before the first or
+after the last row of its session; between_runs: between two runs (a sequence gap and its resync)
+sync after s: from the session's first depth event to its first row; length s: first to last depth event
+assigned 14,296,014, sum of trade_count in the feature files 14,296,014: equal

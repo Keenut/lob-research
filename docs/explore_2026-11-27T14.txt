@@ -1,0 +1,124 @@
+﻿hours 2026-11-27T14 .. 2026-11-27T14 (1 files)
+
+== rows per table
+          tbl       n
+ depth_events   32632
+depth_updates 2708635
+       trades  473587
+    snapshots  110000
+        clock      50
+  session_log      59
+
+== depth events per UTC hour
+           hour_utc  events  levels_per_event
+2026-11-27 14:00:00   32632              83.0
+
+== sequence gaps per session (SQL cross-check of check_continuity.py)
+   session  events  gaps
+1795786999    1426     0
+1795788163    8371     0
+1795789024    8192     0
+1795789863    3800     0
+1795790262     249     0
+1795790316     602     0
+1795790460    1001     0
+1795790587    1211     0
+1795790735     400     0
+1795790815    1401     0
+1795791000    5979     0
+
+== trades per UTC hour
+           hour_utc  trades  base_volume  quote_volume  share_buyer_is_maker
+2026-11-27 14:00:00  473587       2994.5   179944896.0                 0.517
+
+== clock offset per session (samples with RTT <= 1.5 x the session's minimum RTT)
+   session  good_samples  min_rtt_ms  median_offset_ms
+1795786999             1      4684.0            3111.0
+1795788163             6       389.0            1021.0
+1795789024             9       402.0            1026.0
+1795789863             2       461.0            1083.0
+1795790262             1      1384.0            1512.0
+1795790316             1      1670.0            1437.0
+1795790460             1      1915.0            1769.0
+1795790587             1       600.0            1101.0
+1795790735             1      3241.0            2453.0
+1795790815             2      4828.0            3381.0
+1795791000             5       391.0            1055.0
+
+== logged errors
+                     t_utc    session                                                                                       text
+2026-11-27 14:02:30.385510 1795786999 ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive
+2026-11-27 14:02:41.410864 1795788151                                         TimeoutError('timed out during opening handshake')
+2026-11-27 14:03:08.688450 1795788163                                                                       clock TimeoutError()
+2026-11-27 14:16:42.951446 1795788163 clock ClientConnectorDNSError(ConnectionKey(host='api.binance.com', port=443, is_ssl=True,
+2026-11-27 14:17:03.560964 1795788163 ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive
+2026-11-27 14:30:47.682621 1795789024                                                                       clock TimeoutError()
+2026-11-27 14:30:50.871880 1795789024 ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive
+2026-11-27 14:31:01.886270 1795789851                                         TimeoutError('timed out during opening handshake')
+2026-11-27 14:31:27.676134 1795789863                                                                    snapshot TimeoutError()
+2026-11-27 14:31:27.676453 1795789863                                                                       clock TimeoutError()
+2026-11-27 14:34:40.889898 1795789863 clock ClientConnectorDNSError(ConnectionKey(host='api.binance.com', port=443, is_ssl=True,
+2026-11-27 14:37:41.915088 1795789863 ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive
+2026-11-27 14:38:33.984911 1795790262 ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive
+2026-11-27 14:39:49.546003 1795790316 ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive
+2026-11-27 14:40:00.566579 1795790390                                         TimeoutError('timed out during opening handshake')
+2026-11-27 14:40:12.581510 1795790402                                         TimeoutError('timed out during opening handshake')
+2026-11-27 14:40:26.602075 1795790416                                         TimeoutError('timed out during opening handshake')
+2026-11-27 14:40:44.618891 1795790434                                         TimeoutError('timed out during opening handshake')
+2026-11-27 14:42:17.634416 1795790460 clock ClientConnectorDNSError(ConnectionKey(host='api.binance.com', port=443, is_ssl=True,
+2026-11-27 14:42:54.245951 1795790460 ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive
+2026-11-27 14:43:05.264296 1795790575                                         TimeoutError('timed out during opening handshake')
+2026-11-27 14:45:22.774982 1795790587 ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive
+2026-11-27 14:45:33.791539 1795790723                                         TimeoutError('timed out during opening handshake')
+2026-11-27 14:46:33.015682 1795790735 ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive
+2026-11-27 14:46:47.048266 1795790797                                         TimeoutError('timed out during opening handshake')
+2026-11-27 14:49:33.635334 1795790815 ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive
+2026-11-27 14:49:44.656821 1795790974                                         TimeoutError('timed out during opening handshake')
+2026-11-27 14:49:56.672458 1795790986                                         TimeoutError('timed out during opening handshake')
+
+== minutes with a depth latency spike > 500 ms (max - median of rx - E within the minute), worst 30
+         minute_utc  events  spike_ms  snapshot_in_minute  clk_rtt_ms
+2026-11-27 14:38:00     316   15392.0                True      1670.0
+2026-11-27 14:05:00     674    8903.0               False      4688.0
+2026-11-27 14:43:00     479    6997.0                True      6887.0
+2026-11-27 14:04:00     526    5766.0               False       518.0
+2026-11-27 14:42:00     442    5703.0               False         NaN
+2026-11-27 14:37:00     454    5354.0                True      1384.0
+2026-11-27 14:26:00     600    4425.0               False      8332.0
+2026-11-27 14:36:00     600    2555.0               False       722.0
+2026-11-27 14:17:00     535    2546.0                True       468.0
+2026-11-27 14:54:00     599    2254.0               False      3252.0
+2026-11-27 14:34:00     600    2160.0               False         NaN
+2026-11-27 14:39:00     400    2116.0               False         NaN
+2026-11-27 14:49:00     240    1930.0               False     14634.0
+2026-11-27 14:50:00     575    1858.0                True       436.0
+2026-11-27 14:20:00     596    1773.0               False       609.0
+2026-11-27 14:58:00     604    1744.0               False      1596.0
+2026-11-27 14:07:00     597    1659.0               False     10970.0
+2026-11-27 14:18:00     597    1616.0               False       402.0
+2026-11-27 14:30:00     471    1610.0               False         NaN
+2026-11-27 14:27:00     600    1597.0                True       447.0
+2026-11-27 14:08:00     595    1413.0               False      1772.0
+2026-11-27 14:55:00     601    1411.0               False      4740.0
+2026-11-27 14:41:00     559    1410.0                True      1915.0
+2026-11-27 14:19:00     600    1409.0               False      1050.0
+2026-11-27 14:53:00     603    1392.0               False       391.0
+2026-11-27 14:22:00     599    1347.0               False     11741.0
+2026-11-27 14:15:00     599    1316.0               False       512.0
+2026-11-27 14:31:00     481    1309.0               False         NaN
+2026-11-27 14:47:00     565    1258.0                True      5628.0
+2026-11-27 14:16:00     530    1171.0               False         NaN
+
+== is a spike more likely in a minute with a REST snapshot? (snapshots: ~1 minute in 10)
+ snapshot_in_minute  minutes  spike_minutes  pct_spike
+              False       48             43      89.58
+               True       11              9      81.82
+
+== per-minute median of rx - E jumping > 300 ms: step (stays) or stall (comes back)?
+         minute_utc  prev_median_ms  median_ms  next_median_ms  jump_ms
+2026-11-27 14:05:00          -756.0     1587.0          -776.0   2343.0
+2026-11-27 14:06:00          1587.0     -776.0          -776.0  -2363.0
+2026-11-27 14:37:00          -790.0      647.0          -783.0   1437.0
+2026-11-27 14:38:00           647.0     -783.0          -792.0  -1430.0
+2026-11-27 14:43:00          -724.0    11228.0          -805.0  11952.0
+2026-11-27 14:44:00         11228.0     -805.0          -809.0 -12033.0
